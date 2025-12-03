@@ -1,0 +1,420 @@
+{
+  "name": "CV Sorting Automation",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "cv-submission",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "webhook-trigger",
+      "name": "Webhook - Réception CV",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 1,
+      "position": [250, 300],
+      "webhookId": "cv-sorting-webhook"
+    },
+    {
+      "parameters": {
+        "content": "## 📥 POINT D'ENTRÉE\n\nCe webhook reçoit les CVs au format JSON :\n- candidateName\n- candidateEmail\n- cvContent (texte extrait du PDF)\n- jobPosition\n- requiredSkills (array)\n\nPOST: http://localhost:5678/webhook/cv-submission",
+        "height": 240,
+        "width": 280,
+        "color": 4
+      },
+      "id": "sticky-webhook",
+      "name": "Sticky Note",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [220, 80]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "extract-data",
+              "name": "candidateName",
+              "value": "={{ $json.candidateName }}",
+              "type": "string"
+            },
+            {
+              "id": "extract-email",
+              "name": "candidateEmail",
+              "value": "={{ $json.candidateEmail }}",
+              "type": "string"
+            },
+            {
+              "id": "extract-cv",
+              "name": "cvContent",
+              "value": "={{ $json.cvContent }}",
+              "type": "string"
+            },
+            {
+              "id": "extract-job",
+              "name": "jobPosition",
+              "value": "={{ $json.jobPosition }}",
+              "type": "string"
+            },
+            {
+              "id": "extract-skills",
+              "name": "requiredSkills",
+              "value": "={{ $json.requiredSkills }}",
+              "type": "array"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "set-variables",
+      "name": "Préparation des données",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.3,
+      "position": [480, 300]
+    },
+    {
+      "parameters": {
+        "url": "https://api.openai.com/v1/chat/completions",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": []
+        },
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"model\": \"gpt-4o-mini\",\n  \"messages\": [\n    {\n      \"role\": \"system\",\n      \"content\": \"Tu es un assistant RH expert en analyse de CV. Extrais les informations clés du CV et retourne un JSON structuré.\"\n    },\n    {\n      \"role\": \"user\",\n      \"content\": \"Analyse ce CV et extrais les informations suivantes au format JSON strict :\\n\\nCV:\\n{{ $json.cvContent }}\\n\\nRetourne UNIQUEMENT un JSON valide avec cette structure exacte (pas de markdown, pas de texte supplémentaire):\\n{\\n  \\\"yearsOfExperience\\\": <nombre>,\\n  \\\"technicalSkills\\\": [\\\"skill1\\\", \\\"skill2\\\"],\\n  \\\"education\\\": \\\"niveau (ex: Master, Licence, Bac+2)\\\",\\n  \\\"languages\\\": [\\\"langue1\\\", \\\"langue2\\\"],\\n  \\\"phone\\\": \\\"numéro\\\"\\n}\"\n    }\n  ],\n  \"temperature\": 0.3\n}",
+        "options": {}
+      },
+      "id": "openai-extraction",
+      "name": "OpenAI - Extraction CV",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [720, 300],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "openai-header-auth",
+          "name": "OpenAI API Key"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "content": "## 🤖 EXTRACTION IA\n\nUtilise GPT-4o-mini pour extraire :\n- Années d'expérience\n- Compétences techniques\n- Formation\n- Langues\n- Téléphone\n\nCoût : ~$0.001 par CV\n\n⚙️ Configuration requise :\nCrédentials HTTP Header Auth\nName: Authorization\nValue: Bearer YOUR_OPENAI_API_KEY",
+        "height": 320,
+        "width": 280,
+        "color": 5
+      },
+      "id": "sticky-extraction",
+      "name": "Sticky Note1",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [680, 40]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Récupération des données OpenAI\nconst openaiResponse = JSON.parse($input.item.json.data.choices[0].message.content);\nconst candidateInfo = $input.item.json;\n\n// Variables pour le scoring\nconst yearsOfExperience = openaiResponse.yearsOfExperience || 0;\nconst technicalSkills = openaiResponse.technicalSkills || [];\nconst education = openaiResponse.education || \"\";\nconst requiredSkills = candidateInfo.requiredSkills || [];\n\n// CALCUL DU SCORE (sur 10 points)\nlet score = 0;\n\n// 1. Score expérience (6 points max)\nif (yearsOfExperience >= 5) {\n  score += 6;\n} else if (yearsOfExperience >= 3) {\n  score += 4;\n} else if (yearsOfExperience >= 1) {\n  score += 2;\n}\n\n// 2. Score compétences (3 points max)\nlet matchedSkills = 0;\nrequiredSkills.forEach(required => {\n  if (technicalSkills.some(skill => \n    skill.toLowerCase().includes(required.toLowerCase()) ||\n    required.toLowerCase().includes(skill.toLowerCase())\n  )) {\n    matchedSkills++;\n  }\n});\nscore += Math.min(matchedSkills, 3);\n\n// 3. Score formation (1 point)\nconst validDegrees = [\"master\", \"ingénieur\", \"bac+5\", \"doctorat\", \"licence\", \"bac+3\"];\nif (validDegrees.some(degree => education.toLowerCase().includes(degree))) {\n  score += 1;\n}\n\n// Détermination du statut\nconst status = score >= 6 ? \"QUALIFIÉ\" : \"NON QUALIFIÉ\";\nconst decision = score >= 6 ? \"CONVOCATION\" : \"REFUS\";\n\n// Retour des résultats\nreturn {\n  candidateName: candidateInfo.candidateName,\n  candidateEmail: candidateInfo.candidateEmail,\n  phone: openaiResponse.phone,\n  jobPosition: candidateInfo.jobPosition,\n  yearsOfExperience: yearsOfExperience,\n  technicalSkills: technicalSkills.join(\", \"),\n  matchedSkills: matchedSkills,\n  education: education,\n  languages: (openaiResponse.languages || []).join(\", \"),\n  score: score,\n  status: status,\n  decision: decision,\n  evaluationDate: new Date().toISOString().split('T')[0]\n};"
+      },
+      "id": "scoring-code",
+      "name": "Calcul du Score",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [960, 300]
+    },
+    {
+      "parameters": {
+        "content": "## 📊 ALGORITHME DE SCORING\n\n**Score sur 10 points :**\n\n1️⃣ Expérience (6 pts max)\n- 0-1 an : 0 pt\n- 1-3 ans : 2 pts\n- 3-5 ans : 4 pts\n- 5+ ans : 6 pts\n\n2️⃣ Compétences (3 pts max)\n- 1 point par compétence requise détectée\n\n3️⃣ Formation (1 pt)\n- Diplôme pertinent\n\n**Seuil de qualification : 6/10**",
+        "height": 380,
+        "width": 280,
+        "color": 6
+      },
+      "id": "sticky-scoring",
+      "name": "Sticky Note2",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [920, 40]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "score-condition",
+              "leftValue": "={{ $json.score }}",
+              "rightValue": 6,
+              "operator": {
+                "type": "number",
+                "operation": "gte"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "if-decision",
+      "name": "Décision Qualification",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [1200, 300]
+    },
+    {
+      "parameters": {
+        "content": "## 🔀 POINT DE DÉCISION\n\nScore >= 6 → Branche CONVOCATION\nScore < 6 → Branche REFUS\n\nChaque branche envoie un email personnalisé",
+        "height": 220,
+        "width": 240,
+        "color": 3
+      },
+      "id": "sticky-decision",
+      "name": "Sticky Note3",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [1180, 80]
+    },
+    {
+      "parameters": {
+        "operation": "sendEmail",
+        "toEmail": "={{ $json.candidateEmail }}",
+        "subject": "=🎉 Convocation à un entretien - {{ $json.jobPosition }}",
+        "emailType": "html",
+        "message": "=<html>\n<body style=\"font-family: Arial, sans-serif; line-height: 1.6; color: #333;\">\n  <div style=\"max-width: 600px; margin: 0 auto; padding: 20px; border: 1px solid #e0e0e0; border-radius: 10px;\">\n    <h2 style=\"color: #2c5aa0;\">Bonjour {{ $json.candidateName }},</h2>\n    \n    <p>Nous avons le plaisir de vous informer que votre candidature pour le poste de <strong>{{ $json.jobPosition }}</strong> a retenu notre attention.</p>\n    \n    <div style=\"background-color: #f0f8ff; padding: 15px; border-radius: 8px; margin: 20px 0;\">\n      <p style=\"margin: 0;\"><strong>📊 Votre profil :</strong></p>\n      <ul style=\"margin: 10px 0;\">\n        <li>Expérience : {{ $json.yearsOfExperience }} ans</li>\n        <li>Compétences clés détectées : {{ $json.matchedSkills }}</li>\n        <li>Score d'évaluation : {{ $json.score }}/10</li>\n      </ul>\n    </div>\n    \n    <p>Nous souhaitons vous rencontrer pour un entretien. Notre équipe RH vous contactera prochainement au <strong>{{ $json.phone }}</strong> pour convenir d'une date.</p>\n    \n    <p style=\"margin-top: 30px;\">À très bientôt,<br>\n    <strong>L'équipe Recrutement</strong></p>\n    \n    <hr style=\"margin-top: 30px; border: none; border-top: 1px solid #e0e0e0;\">\n    <p style=\"font-size: 12px; color: #999; text-align: center;\">Email automatique - Scoring IA</p>\n  </div>\n</body>\n</html>",
+        "options": {}
+      },
+      "id": "email-convocation",
+      "name": "Email Convocation",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [1440, 200],
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "gmail-oauth",
+          "name": "Gmail account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "sendEmail",
+        "toEmail": "={{ $json.candidateEmail }}",
+        "subject": "=Réponse à votre candidature - {{ $json.jobPosition }}",
+        "emailType": "html",
+        "message": "=<html>\n<body style=\"font-family: Arial, sans-serif; line-height: 1.6; color: #333;\">\n  <div style=\"max-width: 600px; margin: 0 auto; padding: 20px; border: 1px solid #e0e0e0; border-radius: 10px;\">\n    <h2 style=\"color: #555;\">Bonjour {{ $json.candidateName }},</h2>\n    \n    <p>Nous vous remercions sincèrement d'avoir postulé pour le poste de <strong>{{ $json.jobPosition }}</strong>.</p>\n    \n    <p>Après étude attentive de votre candidature, nous avons le regret de vous informer que nous ne donnons pas suite à votre candidature pour ce poste spécifique.</p>\n    \n    <div style=\"background-color: #fff8f0; padding: 15px; border-radius: 8px; margin: 20px 0;\">\n      <p style=\"margin: 0;\"><strong>💡 Points positifs de votre profil :</strong></p>\n      <ul style=\"margin: 10px 0;\">\n        <li>{{ $json.yearsOfExperience }} ans d'expérience dans le domaine</li>\n        <li>Compétences techniques pertinentes détectées</li>\n      </ul>\n    </div>\n    \n    <p>Votre profil reste dans notre base de données et nous ne manquerons pas de vous recontacter si une opportunité correspondant mieux à votre parcours se présente.</p>\n    \n    <p>Nous vous souhaitons plein succès dans vos recherches.</p>\n    \n    <p style=\"margin-top: 30px;\">Cordialement,<br>\n    <strong>L'équipe Recrutement</strong></p>\n    \n    <hr style=\"margin-top: 30px; border: none; border-top: 1px solid #e0e0e0;\">\n    <p style=\"font-size: 12px; color: #999; text-align: center;\">Email automatique - Scoring IA</p>\n  </div>\n</body>\n</html>",
+        "options": {}
+      },
+      "id": "email-refus",
+      "name": "Email Refus Poli",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [1440, 400],
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "gmail-oauth",
+          "name": "Gmail account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "content": "## 📧 EMAILS PERSONNALISÉS\n\n**Convocation** (score >= 6)\n- Félicitations\n- Résumé du profil\n- Promesse de contact\n\n**Refus Poli** (score < 6)\n- Remerciements\n- Points positifs\n- Garde contact\n\n⚙️ Alternative : Node SMTP si pas de Gmail",
+        "height": 340,
+        "width": 260,
+        "color": 7
+      },
+      "id": "sticky-emails",
+      "name": "Sticky Note4",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [1420, 40]
+    },
+    {
+      "parameters": {
+        "documentId": {
+          "__rl": true,
+          "value": "YOUR_GOOGLE_SHEET_ID",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Sheet1",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "Date": "={{ $json.evaluationDate }}",
+            "Nom": "={{ $json.candidateName }}",
+            "Email": "={{ $json.candidateEmail }}",
+            "Téléphone": "={{ $json.phone }}",
+            "Poste": "={{ $json.jobPosition }}",
+            "Expérience (ans)": "={{ $json.yearsOfExperience }}",
+            "Compétences": "={{ $json.technicalSkills }}",
+            "Formation": "={{ $json.education }}",
+            "Langues": "={{ $json.languages }}",
+            "Compétences matchées": "={{ $json.matchedSkills }}",
+            "Score": "={{ $json.score }}",
+            "Statut": "={{ $json.status }}",
+            "Décision": "={{ $json.decision }}"
+          },
+          "matchingColumns": [],
+          "schema": []
+        },
+        "options": {}
+      },
+      "id": "google-sheets-storage",
+      "name": "Stockage Google Sheets",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.4,
+      "position": [1680, 300],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "google-sheets-oauth",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "content": "## 💾 STOCKAGE DES DONNÉES\n\nToutes les candidatures sont archivées dans Google Sheets :\n\n- Informations candidat\n- Détails du scoring\n- Décision finale\n- Date d'évaluation\n\nPermet le suivi et les statistiques RH\n\n⚙️ Crée une Google Sheet avec les colonnes définies dans le node",
+        "height": 320,
+        "width": 260,
+        "color": 2
+      },
+      "id": "sticky-storage",
+      "name": "Sticky Note5",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [1660, 40]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ {\"success\": true, \"candidateName\": $json.candidateName, \"score\": $json.score, \"decision\": $json.decision, \"message\": \"Candidature traitée avec succès\"} }}",
+        "options": {}
+      },
+      "id": "respond-webhook",
+      "name": "Réponse Webhook",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1,
+      "position": [1920, 300]
+    }
+  ],
+  "connections": {
+    "Webhook - Réception CV": {
+      "main": [
+        [
+          {
+            "node": "Préparation des données",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Préparation des données": {
+      "main": [
+        [
+          {
+            "node": "OpenAI - Extraction CV",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "OpenAI - Extraction CV": {
+      "main": [
+        [
+          {
+            "node": "Calcul du Score",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Calcul du Score": {
+      "main": [
+        [
+          {
+            "node": "Décision Qualification",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Décision Qualification": {
+      "main": [
+        [
+          {
+            "node": "Email Convocation",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Email Refus Poli",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Email Convocation": {
+      "main": [
+        [
+          {
+            "node": "Stockage Google Sheets",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Email Refus Poli": {
+      "main": [
+        [
+          {
+            "node": "Stockage Google Sheets",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Stockage Google Sheets": {
+      "main": [
+        [
+          {
+            "node": "Réponse Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "pinData": {},
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "staticData": null,
+  "tags": [],
+  "triggerCount": 1,
+  "updatedAt": "2025-12-03T10:00:00.000Z",
+  "versionId": "1"
+}
